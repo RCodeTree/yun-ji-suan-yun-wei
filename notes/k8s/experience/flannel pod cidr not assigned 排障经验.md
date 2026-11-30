@@ -86,8 +86,12 @@ ls -la /etc/cni/net.d/
 
 ```bash
 sudo cp /etc/kubernetes/manifests/kube-controller-manager.yaml \
-        /etc/kubernetes/manifests/kube-controller-manager.yaml.bak
+        /root/kube-controller-manager.yaml.bak
 ```
+
+> **⚠️ 备份绝不能放在 `/etc/kubernetes/manifests/` 目录里！**
+> kubelet 会解析该目录下**所有**文件（不只是 `*.yaml`），一个完整的 `.bak` 会被当成第二个静态 Pod，与正式清单形成"双源冲突"，导致组件反复重建、配置改动永远不生效。
+> 详见《K8s 静态 Pod 清单目录污染排障经验》。
 
 ### 第 1 步：治本 —— controller-manager 启用 CIDR 自动分配
 
@@ -98,7 +102,15 @@ sudo cp /etc/kubernetes/manifests/kube-controller-manager.yaml \
     - --cluster-cidr=10.244.0.0/16
 ```
 
-> 保存后 kubelet 检测到静态 Pod 清单变化，会**自动重启** controller-manager（等约 30 秒），无需手动重启。
+> 保存后 kubelet **本应**检测到静态 Pod 清单变化并自动重启 controller-manager。
+> **但这一步经常不可靠**（inotify 监听丢失、目录内有重复源等），改完必须用下面命令确认参数真的进了进程：
+>
+> ```bash
+> kubectl -n kube-system get pod kube-controller-manager-<节点名> \
+>   -o jsonpath='{.spec.containers[0].command}' | tr ',' '\n' | grep -i cidr
+> ```
+>
+> 输出为空 = 修改没生效，继续用上面的命令排查，别以为改完就好了。
 
 ### 第 2 步：治标 —— 给三个现有节点手动补 podCIDR
 
